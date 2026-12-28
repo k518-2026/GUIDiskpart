@@ -288,8 +288,12 @@ namespace GUIDiskpart
         {
             if (_selectedPartition == null) return;
 
+            string target = DescribePartition(_selectedPartition);
+            if (!ConfirmDataLoss(T($"{target} を NTFS でフォーマットします。\nこのパーティションのデータはすべて失われます。よろしいですか？",
+                                   $"Format {target} as NTFS?\nAll data on this partition will be lost."))) return;
+
             string cmd = $@"
-                $part = Get-Partition -DiskNumber {_selectedPartition.DiskNumber} -PartitionNumber {_selectedPartition.PartitionNumber} -ErrorAction Stop;
+                $part =Get-Partition -DiskNumber {_selectedPartition.DiskNumber} -PartitionNumber {_selectedPartition.PartitionNumber} -ErrorAction Stop;
                 if (-not $part) {{ throw 'Partition not found.' }}
                 Start-Sleep -Seconds 2;
                 Format-Volume -Partition $part -FileSystem NTFS -Confirm:$false;
@@ -308,14 +312,22 @@ namespace GUIDiskpart
         private async void btnDeletePartition_Click(object sender, RoutedEventArgs e)
         {
             if (_selectedPartition == null) return;
-            string msg = _isEnglish ? $"Delete partition {_selectedPartition.PartitionNumber}?" : $"Partition {_selectedPartition.PartitionNumber} を削除します。よろしいですか？";
-            if (MessageBox.Show(msg, T("確認", "Warning"), MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            string target = DescribePartition(_selectedPartition);
+            if (!ConfirmDataLoss(T($"{target} を削除します。\nこのパーティションのデータは失われます。よろしいですか？",
+                                   $"Delete {target}?\nThe data on this partition will be lost."))) return;
 
-            string cmd = $"$err = $false; try {{ Remove-Partition -DiskNumber {_selectedPartition.DiskNumber} -PartitionNumber {_selectedPartition.PartitionNumber} -Confirm:$false -ErrorAction Stop }} catch {{ $err = $true }}; " +
-                         $"if ($err) {{ Set-Disk -Number {_selectedPartition.DiskNumber} -IsReadOnly $false; Clear-Disk -Number {_selectedPartition.DiskNumber} -RemoveData -RemoveOEM -Confirm:$false }}";
+            // 失敗したときはエラーを表示して終わる。ディスク全体の消去 (Clear-Disk) に切り替えない
+            string cmd = $"Remove-Partition -DiskNumber {_selectedPartition.DiskNumber} -PartitionNumber {_selectedPartition.PartitionNumber} -Confirm:$false -ErrorAction Stop";
 
             await ExecuteOperationAsync(cmd, _isEnglish ? "Deleting partition..." : "パーティションを削除中...");
         }
+
+        private string DescribePartition(PartitionInfo p) =>
+            $"Disk {p.DiskNumber} / Partition {p.PartitionNumber} {p.DriveLetterString} ({p.SizeGB} GB)";
+
+        /// <summary>データが消える操作の確認。Enter キーを続けて押しても実行されないよう、既定は「いいえ」</summary>
+        private bool ConfirmDataLoss(string message) =>
+            MessageBox.Show(message, T("確認", "Warning"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
 
         private async Task ExecuteOperationAsync(string command, string busyMessage)
         {
